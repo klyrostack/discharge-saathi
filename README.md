@@ -203,7 +203,15 @@ If WhatsApp gets costly  → wa.me deep links = zero per-message fees
 
 ## 🚀 Quick Start
 
-### Prerequisites
+### One-Command Docker Compose (Recommended)
+Starts both backend (`:8000`) and frontend (`:5173`) with **zero secret keys required**:
+```bash
+docker compose up --build
+```
+Then open **http://localhost:5173** in your browser.
+
+### Manual Setup
+#### Prerequisites
 - Python ≥ 3.11
 - Node.js ≥ 18
 

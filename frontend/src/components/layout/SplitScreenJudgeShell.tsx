@@ -9,7 +9,7 @@ import {
 import { useCareSession } from "../../hooks/useCareSession";
 import { CaregiverOverviewPanel } from "../caregiver/CaregiverOverviewPanel";
 import { DischargeSetupPanel } from "../discharge/DischargeSetupPanel";
-import { ParentVoicePlaceholder } from "../patient/ParentVoicePlaceholder";
+import { ParentVoiceConsole } from "../patient/ParentVoiceConsole";
 import { TopStatusBar } from "./TopStatusBar";
 
 export type InspectorTab = "caregiver" | "setup";
@@ -62,13 +62,7 @@ export function SplitScreenJudgeShell({
     }
   };
 
-  const patientView = patientSlot ?? (
-    <ParentVoicePlaceholder
-      dashboard={dashboard}
-      preferredLanguage={preferredLanguage}
-      isLoading={isLoadingDashboard}
-    />
-  );
+  const patientView = patientSlot ?? <ParentVoiceConsole />;
 
   const caregiverView = caregiverSlot ?? (
     <CaregiverOverviewPanel

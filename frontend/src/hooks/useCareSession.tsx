@@ -17,6 +17,7 @@ import type {
   DashboardSnapshot,
   HealthResponse,
   LanguageMode,
+  VoiceTurnResponse,
 } from "../types/care";
 
 export const DEFAULT_PATIENT_ID = "demo-ramesh-68";
@@ -107,6 +108,7 @@ export interface CareSessionContextValue {
   patientId: string;
   preferredLanguage: LanguageMode;
   dashboard: DashboardSnapshot | null;
+  latestVoiceTurn: VoiceTurnResponse | null;
   health: HealthResponse | null;
   connectionStatus: ConnectionStatus;
   isLoadingDashboard: boolean;
@@ -115,6 +117,7 @@ export interface CareSessionContextValue {
   setPreferredLanguage: (language: LanguageMode) => void;
   setPatientId: (patientId: string) => void;
   setDashboardSnapshot: (snapshot: DashboardSnapshot) => void;
+  setLatestVoiceTurn: (turn: VoiceTurnResponse | null) => void;
   refreshHealth: (signal?: AbortSignal) => Promise<boolean>;
   refreshDashboard: (
     targetPatientId?: string,
@@ -146,6 +149,8 @@ export function CareSessionProvider({
   const [dashboard, setDashboard] = useState<DashboardSnapshot | null>(
     initialCache.dashboard,
   );
+  const [latestVoiceTurn, setLatestVoiceTurnState] =
+    useState<VoiceTurnResponse | null>(null);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [connectionStatus, setConnectionStatus] =
     useState<ConnectionStatus>("checking");
@@ -172,6 +177,16 @@ export function CareSessionProvider({
     setDashboard(snapshot);
     setPatientIdState(snapshot.patient.id);
     setLastError(null);
+  }, []);
+
+  const setLatestVoiceTurn = useCallback((turn: VoiceTurnResponse | null) => {
+    setLatestVoiceTurnState(turn);
+    if (turn) {
+      setDashboard(turn.dashboard);
+      setPatientIdState(turn.dashboard.patient.id);
+      setConnectionStatus("connected");
+      setLastError(null);
+    }
   }, []);
 
   const refreshHealth = useCallback(async (signal?: AbortSignal): Promise<boolean> => {
@@ -227,6 +242,7 @@ export function CareSessionProvider({
     try {
       const snapshot = await resetDemoSession();
       setDashboard(snapshot);
+      setLatestVoiceTurnState(null);
       setPatientIdState(snapshot.patient.id);
       setConnectionStatus("connected");
       setLastError(null);
@@ -247,6 +263,7 @@ export function CareSessionProvider({
     setPatientIdState(DEFAULT_PATIENT_ID);
     setPreferredLanguageState(DEFAULT_LANGUAGE_MODE);
     setDashboard(null);
+    setLatestVoiceTurnState(null);
     setLastError(null);
   }, []);
 
@@ -262,6 +279,7 @@ export function CareSessionProvider({
       patientId,
       preferredLanguage,
       dashboard,
+      latestVoiceTurn,
       health,
       connectionStatus,
       isLoadingDashboard,
@@ -270,6 +288,7 @@ export function CareSessionProvider({
       setPreferredLanguage,
       setPatientId,
       setDashboardSnapshot,
+      setLatestVoiceTurn,
       refreshHealth,
       refreshDashboard,
       resetDemoAndSync,
@@ -279,6 +298,7 @@ export function CareSessionProvider({
       patientId,
       preferredLanguage,
       dashboard,
+      latestVoiceTurn,
       health,
       connectionStatus,
       isLoadingDashboard,
@@ -287,6 +307,7 @@ export function CareSessionProvider({
       setPreferredLanguage,
       setPatientId,
       setDashboardSnapshot,
+      setLatestVoiceTurn,
       refreshHealth,
       refreshDashboard,
       resetDemoAndSync,

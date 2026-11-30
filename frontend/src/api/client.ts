@@ -2,6 +2,8 @@ import type {
   CarePlanUpsertRequest,
   DashboardSnapshot,
   HealthResponse,
+  LanguageMode,
+  VoiceTurnResponse,
   WhatsAppSummary,
 } from "../types/care";
 
@@ -87,25 +89,37 @@ function linkAbortSignals(
   return () => externalSignal.removeEventListener("abort", onExternalAbort);
 }
 
+function sanitizeErrorMessage(raw: string, fallback: string): string {
+  const collapsed = raw.replace(/[\r\n\t]+/g, " ").replace(/[<>]/g, "").trim();
+  if (!collapsed) {
+    return fallback;
+  }
+  return collapsed.length > 220 ? `${collapsed.slice(0, 217)}...` : collapsed;
+}
+
 function parseErrorBody(rawText: string, status: number): { message: string; code: string } {
+  const fallback = `Request failed with status ${status}`;
   if (!rawText.trim()) {
-    return { message: `Request failed with status ${status}`, code: `HTTP_${status}` };
+    return { message: fallback, code: `HTTP_${status}` };
   }
   try {
     const parsed = JSON.parse(rawText) as Record<string, unknown>;
     if (typeof parsed.error === "string") {
       return {
-        message: parsed.error,
+        message: sanitizeErrorMessage(parsed.error, fallback),
         code: typeof parsed.code === "string" ? parsed.code : `HTTP_${status}`,
       };
     }
     if (typeof parsed.detail === "string") {
-      return { message: parsed.detail, code: `HTTP_${status}` };
+      return {
+        message: sanitizeErrorMessage(parsed.detail, fallback),
+        code: `HTTP_${status}`,
+      };
     }
   } catch {
     // Non-JSON proxy or server error body; return sanitized status summary.
   }
-  return { message: `Request failed with status ${status}`, code: `HTTP_${status}` };
+  return { message: fallback, code: `HTTP_${status}` };
 }
 
 function isAbortError(error: unknown): boolean {
@@ -269,4 +283,75 @@ export function fetchWhatsAppSummary(
     `/api/patients/${encodeURIComponent(patientId)}/whatsapp-summary`,
     { method: "GET", signal },
   );
+}
+
+export interface SubmitVoiceTurnParams {
+  patientId: string;
+  languageHint?: LanguageMode;
+  audioBlob?: Blob;
+  textQuery?: string;
+  signal?: AbortSignal;
+}
+
+function inferAudioFilename(mimeType: string): string {
+  const lowered = mimeType.toLowerCase();
+  if (lowered.includes("mp4") || lowered.includes("m4a")) {
+    return "voice-query.m4a";
+  }
+  if (lowered.includes("ogg")) {
+    return "voice-query.ogg";
+  }
+  if (lowered.includes("wav")) {
+    return "voice-query.wav";
+  }
+  if (lowered.includes("mpeg") || lowered.includes("mp3")) {
+    return "voice-query.mp3";
+  }
+  return "voice-query.webm";
+}
+
+/** Submits recorded patient speech (or sample clip/text) to `/api/voice-turn`. */
+export function submitVoiceTurn({
+  patientId,
+  languageHint = "auto",
+  audioBlob,
+  textQuery,
+  signal,
+}: SubmitVoiceTurnParams): Promise<VoiceTurnResponse> {
+  const formData = new FormData();
+  formData.append("patient_id", patientId);
+  formData.append("language_hint", languageHint);
+
+  if (audioBlob) {
+    if (audioBlob.size <= 0) {
+      return Promise.reject(
+        new ApiError("Recorded audio was empty. Please speak clearly and try again.", {
+          code: "EMPTY_AUDIO",
+        }),
+      );
+    }
+    if (audioBlob.size > MAX_UPLOAD_BYTES) {
+      return Promise.reject(
+        new ApiError("Audio recording exceeds the 10 MB upload limit.", {
+          code: "FILE_TOO_LARGE",
+        }),
+      );
+    }
+    const filename = inferAudioFilename(audioBlob.type || "audio/webm");
+    formData.append("file", audioBlob, filename);
+  } else if (textQuery && textQuery.trim()) {
+    formData.append("text_query", textQuery.trim());
+  } else {
+    return Promise.reject(
+      new ApiError("No audio recording or voice query provided.", {
+        code: "EMPTY_QUERY",
+      }),
+    );
+  }
+
+  return apiFetch<VoiceTurnResponse>("/api/voice-turn", {
+    method: "POST",
+    body: formData,
+    signal,
+  });
 }

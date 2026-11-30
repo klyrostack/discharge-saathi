@@ -74,6 +74,7 @@ _SCRIPT_REPLACEMENTS: tuple[tuple[str, str], ...] = (
 # High-frequency Indian ASR phonetic mishearings and Hinglish synonym normalizations.
 _PHRASE_NORMALIZATIONS: tuple[tuple[str, str], ...] = (
     ("telma age", "telma h"),
+    ("tell my age", "telma h"),
     ("telma 8", "telma h"),
     ("telma eight", "telma h"),
     ("tell ma", "telma"),

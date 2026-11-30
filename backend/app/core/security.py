@@ -74,6 +74,74 @@ def _matches_magic_bytes(data: bytes, canonical_mime: str) -> bool:
     return False
 
 
+_EXTENSION_TO_MIME: dict[str, str] = {
+    ".webm": "audio/webm",
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
+    ".mp4": "audio/mp4",
+    ".m4a": "audio/mp4",
+    ".ogg": "audio/ogg",
+    ".opus": "audio/ogg",
+    ".pdf": "application/pdf",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+}
+
+ALLOWED_AUDIO_MIME_TYPES: frozenset[str] = frozenset(
+    {
+        "audio/webm",
+        "audio/wav",
+        "audio/mpeg",
+        "audio/mp4",
+        "audio/ogg",
+    }
+)
+
+
+def infer_mime_from_filename(filename: str | None) -> str:
+    """Infer canonical MIME type from file extension when content-type is omitted."""
+    if not filename:
+        return ""
+    lowered = filename.strip().lower()
+    for ext, mime in _EXTENSION_TO_MIME.items():
+        if lowered.endswith(ext):
+            return mime
+    return ""
+
+
+def validate_audio_bytes(
+    data: bytes,
+    *,
+    filename: str = "audio.webm",
+    content_type: str | None = None,
+    max_mb: int = 10,
+) -> str:
+    """Validate audio payload size, declared/inferred MIME type, and magic bytes."""
+    max_bytes = max_mb * 1024 * 1024
+    if len(data) > max_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"Audio exceeds maximum allowed size of {max_mb} MB",
+        )
+    if not data:
+        return normalize_mime_type(content_type) or infer_mime_from_filename(filename) or "audio/webm"
+
+    canonical_mime = normalize_mime_type(content_type) or infer_mime_from_filename(filename)
+    if canonical_mime not in ALLOWED_AUDIO_MIME_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported audio type: {content_type or filename}",
+        )
+    if not _matches_magic_bytes(data, canonical_mime):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Audio signature does not match declared audio format",
+        )
+    return canonical_mime
+
+
 async def validate_upload(
     file: UploadFile,
     allowed_types: Iterable[str],

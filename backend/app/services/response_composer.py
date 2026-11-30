@@ -243,9 +243,72 @@ def _build_template_reply(decision: SafetyDecision, target_language: str) -> tup
     if verdict == VerdictCode.GENERAL_SCHEDULE_SUMMARY:
         due = list(facts.get("due_meds_now") or [])
         taken = list(facts.get("taken_today") or [])
+        req_slot = facts.get("requested_slot")
+        req_due = list(facts.get("requested_slot_due") or [])
+        req_taken = list(facts.get("requested_slot_taken") or [])
+        current_slot = str(facts.get("current_slot") or "")
+
+        def _format_details(names: list[str], details_key: str) -> str:
+            details = facts.get(details_key) or []
+            if isinstance(details, list) and details:
+                formatted = [
+                    f"{d['drug_name']} ({d.get('dosage_text', '1 dose')} {_food_phrase(str(d.get('food_instruction', 'after_meal')), lang)})"
+                    for d in details
+                    if isinstance(d, dict) and d.get("drug_name")
+                ]
+                if formatted:
+                    return ", ".join(formatted)
+            return ", ".join(names)
+
+        if isinstance(req_slot, str) and req_slot:
+            if req_due:
+                req_due_str = _format_details(req_due, "requested_slot_details")
+                if current_slot == req_slot:
+                    caregiver_en = f"Requested {req_slot} schedule checked; due now: {', '.join(req_due)}."
+                    if lang == "english":
+                        return (f"For your {req_slot} dose right now, please take {req_due_str}.", caregiver_en)
+                    if lang == "hindi":
+                        return (f"अभी {req_slot} की खुराक में आपको {req_due_str} लेनी है।", caregiver_en)
+                    if lang == "urdu":
+                        return (f"ابھی {req_slot} کی خوراک میں آپ کو {req_due_str} لینی ہے۔", caregiver_en)
+                    return (f"Abhi {req_slot} ki dose mein aapko {req_due_str} leni hai.", caregiver_en)
+                # Patient asked about another meal window (e.g., lunch while IST clock is night)
+                due_now_str = _format_details(due, "due_med_details") if due else ""
+                caregiver_en = (
+                    f"Patient asked about {req_slot} schedule ({', '.join(req_due)} unlogged); "
+                    f"current {current_slot} slot due: {', '.join(due) or 'none'}."
+                )
+                if lang == "english":
+                    extra = (
+                        f" Since it is currently {current_slot} time, your {current_slot} dose due is {due_now_str}."
+                        if due_now_str
+                        else ""
+                    )
+                    return (
+                        f"Your {req_slot} medication is {req_due_str}.{extra}",
+                        caregiver_en,
+                    )
+                if lang == "hindi":
+                    extra = f" अभी {current_slot} का समय है, इस समय {due_now_str} देनी है।" if due_now_str else ""
+                    return (f"{req_slot} की दवाई {req_due_str} है।{extra}", caregiver_en)
+                if lang == "urdu":
+                    extra = f" ابھی {current_slot} کا وقت ہے، اس وقت {due_now_str} لینی ہے۔" if due_now_str else ""
+                    return (f"{req_slot} کی دوا {req_due_str} ہے۔{extra}", caregiver_en)
+                extra = f" Abhi {current_slot} ka samay hai, is waqt {due_now_str} leni hai." if due_now_str else ""
+                return (f"{req_slot} ki dawai {req_due_str} hai.{extra}", caregiver_en)
+            if req_taken:
+                caregiver_en = f"Requested {req_slot} schedule checked; already taken: {', '.join(req_taken)}."
+                if lang == "english":
+                    return (f"You have already taken your {req_slot} medication ({', '.join(req_taken)}).", caregiver_en)
+                if lang == "hindi":
+                    return (f"आपने {req_slot} की दवाई ({', '.join(req_taken)}) पहले ही ले ली है।", caregiver_en)
+                if lang == "urdu":
+                    return (f"آپ نے {req_slot} کی دوا ({', '.join(req_taken)}) پہلے ہی لے لی ہے۔", caregiver_en)
+                return (f"Aapne {req_slot} ki dawai ({', '.join(req_taken)}) pehle hi le li hai.", caregiver_en)
+
         if due:
             caregiver_en = f"Schedule checked; due now: {', '.join(due)}."
-            due_str = ", ".join(due)
+            due_str = _format_details(due, "due_med_details")
             if lang == "english":
                 return (f"Right now you need to take {due_str}.", caregiver_en)
             if lang == "hindi":

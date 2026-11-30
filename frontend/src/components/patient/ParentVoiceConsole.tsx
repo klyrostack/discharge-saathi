@@ -154,7 +154,7 @@ export function ParentVoiceConsole({
             className="flex min-h-[64px] w-full items-center justify-center gap-3 rounded-2xl border-2 border-slate-900 bg-slate-100 px-5 py-4 text-xl font-extrabold text-slate-950 shadow-sm transition hover:bg-slate-200 disabled:opacity-60"
           >
             <Camera className="h-7 w-7 shrink-0 text-emerald-700" aria-hidden="true" />
-            <span>📷 Dawai / Meter Dikhao (Show Pill)</span>
+            <span>Dawai / Meter Dikhao (Show Pill)</span>
           </button>
         )}
 

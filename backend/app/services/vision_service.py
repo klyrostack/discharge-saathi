@@ -30,7 +30,8 @@ from app.services.safety_engine import evaluate_care_turn
 logger = get_logger(__name__)
 
 _OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
-_OPENROUTER_VISION_MODEL = "google/gemini-2.0-flash-exp:free"
+_OPENROUTER_VISION_MODEL = "google/gemma-4-26b-a4b-it:free"
+_GEMINI_FALLBACK_MODEL = "gemini-3.1-flash-lite"
 
 PILL_CONFIDENCE_THRESHOLD = 0.65
 
@@ -321,22 +322,29 @@ async def _run_multimodal_json(
     async def _attempt(client: httpx.AsyncClient) -> tuple[dict[str, Any], str]:
         gemini_parse_failed = False
         if settings.GEMINI_API_KEY:
-            try:
-                parsed = await _call_gemini_vision(
-                    client,
-                    file_bytes=file_bytes,
-                    mime_type=mime_type,
-                    prompt_text=prompt_text,
-                    api_key=settings.GEMINI_API_KEY,
-                    model_name=settings.GEMINI_MODEL,
-                    timeout_s=timeout_s,
-                )
-                return parsed, "gemini_flash"
-            except (httpx.HTTPError, TimeoutError) as exc:
-                logger.warning("Gemini vision call failed (%s); checking fallback", type(exc).__name__)
-            except (ValueError, KeyError, IndexError, json.JSONDecodeError) as exc:
-                logger.warning("Gemini vision returned malformed JSON (%s)", type(exc).__name__)
-                gemini_parse_failed = True
+            gemini_models = list(dict.fromkeys([settings.GEMINI_MODEL, _GEMINI_FALLBACK_MODEL]))
+            for model_name in gemini_models:
+                try:
+                    parsed = await _call_gemini_vision(
+                        client,
+                        file_bytes=file_bytes,
+                        mime_type=mime_type,
+                        prompt_text=prompt_text,
+                        api_key=settings.GEMINI_API_KEY,
+                        model_name=model_name,
+                        timeout_s=timeout_s,
+                    )
+                    return parsed, "gemini_flash"
+                except (httpx.HTTPError, TimeoutError) as exc:
+                    logger.warning(
+                        "Gemini vision call (%s) failed (%s); checking next model",
+                        model_name,
+                        type(exc).__name__,
+                    )
+                except (ValueError, KeyError, IndexError, json.JSONDecodeError) as exc:
+                    logger.warning("Gemini vision returned malformed JSON (%s)", type(exc).__name__)
+                    gemini_parse_failed = True
+                    break
 
         if settings.OPENROUTER_API_KEY and mime_type in ALLOWED_IMAGE_MIME_TYPES:
             try:

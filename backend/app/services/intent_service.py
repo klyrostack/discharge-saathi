@@ -15,8 +15,9 @@ from app.db.lexicon import (
     match_medication,
     match_red_flag_symptoms,
     normalize_asr_text,
+    normalize_indic_digits,
 )
-from app.db.models import CarePlan, VitalReading, validate_vital_value
+from app.db.models import CarePlan, DoseSlot, VitalReading, validate_vital_value
 from app.db.privacy import scrub_pii
 from app.schemas.safety import IntentExtraction, IntentKind
 from app.services.llm_client import post_gemini_json, post_openai_compat_json
@@ -54,7 +55,7 @@ _HISTORY_ONLY_RE = re.compile(
     re.IGNORECASE,
 )
 _SCHEDULE_QUERY_RE = re.compile(
-    r"(?:\b(?:kaunsi|konsi|kaun\s*si|which|what)\s+(?:dawai|dawa|goli|medicine|medicines|pill|pills)|schedule|due\s*now|abhi\s*kya\s*lena)\b",
+    r"(?:\b(?:kaunsi|konsi|kaun\s*si|kaunsa|which|what)\s+(?:\w+\s+){0,2}(?:dawai|dawa|goli|medicine|medicines|med|meds|tablet|tablets|pill|pills|dose)\b|\b(?:schedule|due\s*now|next\s*(?:dose|tablet|pill|medicine|goli)|abhi\s*kya\s*(?:lena|leni|khana|khaani)|after\s+(?:lunch|breakfast|dinner|meal)|khane\s+ke\s+baad\s+kya|nashte\s+ke\s+baad\s+kya)\b)",
     re.IGNORECASE,
 )
 _DEVICE_HELP_RE = re.compile(
@@ -67,42 +68,89 @@ _CORRECTION_SPLIT_RE = re.compile(
 )
 _NON_DRUG_WORDS: frozenset[str] = frozenset(
     {
+        "aaj",
+        "ab",
         "abhi",
+        "about",
+        "after",
+        "afternoon",
         "already",
         "am",
         "and",
         "are",
+        "ask",
+        "asked",
+        "ate",
         "aur",
+        "baad",
+        "baba",
         "baje",
+        "bata",
+        "bataiye",
+        "batao",
+        "batayein",
+        "before",
+        "bedtime",
         "bhi",
+        "breakfast",
         "can",
         "cap",
         "capsule",
+        "chahiye",
         "check",
+        "could",
+        "currently",
         "daily",
         "dawa",
         "dawai",
+        "dawaiyan",
         "did",
+        "dinner",
         "do",
+        "done",
         "dopahar",
+        "dose",
+        "doses",
+        "eat",
+        "eating",
+        "evening",
+        "finish",
+        "finished",
+        "food",
         "for",
+        "get",
+        "give",
         "goli",
+        "goliyaan",
         "haan",
         "hai",
         "hain",
         "have",
+        "here",
+        "how",
         "i",
         "is",
         "iu",
         "just",
         "ka",
+        "kab",
+        "kaise",
+        "karen",
+        "karun",
+        "karo",
+        "kaunsa",
+        "kaunsi",
         "ke",
         "kha",
-        "khani",
         "khaani",
+        "khana",
+        "khane",
+        "khani",
+        "khaun",
         "ki",
         "ko",
         "koi",
+        "konsi",
         "kya",
         "le",
         "lein",
@@ -112,11 +160,19 @@ _NON_DRUG_WORDS: frozenset[str] = frozenset(
         "liya",
         "lo",
         "lu",
+        "lunch",
         "main",
         "maine",
         "may",
         "mcg",
+        "me",
+        "meal",
+        "med",
+        "medication",
+        "medications",
         "medicine",
+        "medicines",
+        "meds",
         "mein",
         "mera",
         "meri",
@@ -125,32 +181,102 @@ _NON_DRUG_WORDS: frozenset[str] = frozenset(
         "morning",
         "my",
         "nahi",
+        "nashta",
+        "nashte",
+        "need",
+        "next",
         "night",
         "now",
         "or",
+        "pehle",
         "pill",
+        "pills",
         "please",
         "raat",
         "right",
+        "same",
+        "schedule",
         "should",
+        "some",
+        "soon",
+        "still",
         "subah",
         "tab",
         "tablet",
+        "tablets",
         "take",
         "taken",
+        "tell",
         "tha",
+        "that",
         "the",
+        "there",
+        "these",
         "thi",
         "this",
+        "those",
+        "time",
         "to",
         "today",
+        "tonight",
         "took",
         "wali",
         "wala",
+        "want",
+        "what",
+        "when",
+        "which",
+        "would",
         "ya",
         "yeh",
+        "yet",
     }
 )
+_VITAL_SYMPTOM_WORDS: frozenset[str] = frozenset(
+    {"bp", "sugar", "oxygen", "spo2", "chakkar", "saans", "seene", "dard", "sar", "glucose"}
+)
+_VITAL_SCRIPT_MAP: tuple[tuple[str, str], ...] = (
+    ("ऑक्सीमीटर", "oximeter"),
+    ("ऑक्सीजन", "oxygen"),
+    ("ऑक्सिजन", "oxygen"),
+    ("मीटर", "meter"),
+    ("बीपी", "bp"),
+    ("शुगर", "sugar"),
+    ("آکسیمیٹر", "oximeter"),
+    ("آکسیجن", "oxygen"),
+    ("میٹر", "meter"),
+    ("بی پی", "bp"),
+    ("شوگر", "sugar"),
+)
+
+
+def _extract_requested_slot(text: str) -> DoseSlot | None:
+    if not text:
+        return None
+    segments = [p.strip() for p in _CORRECTION_SPLIT_RE.split(text) if p.strip()]
+    target = segments[-1] if segments else text
+    norm_tokens = set(normalize_asr_text(target).split())
+    if norm_tokens & {"morning", "subah", "breakfast", "nashta", "nashte"}:
+        return DoseSlot.MORNING
+    if norm_tokens & {"afternoon", "dopahar", "lunch", "noon"}:
+        return DoseSlot.AFTERNOON
+    if norm_tokens & {"night", "raat", "dinner", "bedtime", "sone", "tonight"}:
+        return DoseSlot.NIGHT
+    if "sos" in norm_tokens:
+        return DoseSlot.SOS
+    return None
+
+
+def _is_meaningless_med_query(query: str | None, care_plan: CarePlan | None) -> bool:
+    if not query or not query.strip():
+        return True
+    meds = list(care_plan.medication_rules) if care_plan is not None else []
+    if meds and match_medication(query, meds) is not None:
+        return False
+    tokens = normalize_asr_text(query).split()
+    if not tokens:
+        return True
+    return all(t in _NON_DRUG_WORDS or t in _VITAL_SYMPTOM_WORDS or re.fullmatch(r"\d{1,3}", t) for t in tokens)
 
 
 def extract_vitals_deterministic(text: str) -> VitalReading:
@@ -158,12 +284,16 @@ def extract_vitals_deterministic(text: str) -> VitalReading:
     if not text:
         return VitalReading()
 
+    normalized_vital_text = normalize_indic_digits(text)
+    for src, dst in _VITAL_SCRIPT_MAP:
+        normalized_vital_text = normalized_vital_text.replace(src, f" {dst} ")
+
     spo2: float | None = None
     bp_sys: float | None = None
     bp_dia: float | None = None
     blood_sugar: float | None = None
 
-    bp_pair = _BP_PAIR_RE.search(text)
+    bp_pair = _BP_PAIR_RE.search(normalized_vital_text)
     if bp_pair:
         try:
             bp_sys = validate_vital_value("bp_sys", float(bp_pair.group(1)))
@@ -171,21 +301,21 @@ def extract_vitals_deterministic(text: str) -> VitalReading:
         except ValueError:
             bp_sys, bp_dia = None, None
     else:
-        bp_single = _BP_SYS_ONLY_RE.search(text)
+        bp_single = _BP_SYS_ONLY_RE.search(normalized_vital_text)
         if bp_single:
             try:
                 bp_sys = validate_vital_value("bp_sys", float(bp_single.group(1)))
             except ValueError:
                 bp_sys = None
 
-    spo2_match = _SPO2_PREFIX_RE.search(text) or _SPO2_SUFFIX_RE.search(text)
+    spo2_match = _SPO2_PREFIX_RE.search(normalized_vital_text) or _SPO2_SUFFIX_RE.search(normalized_vital_text)
     if spo2_match:
         try:
             spo2 = validate_vital_value("spo2", float(spo2_match.group(1)))
         except ValueError:
             spo2 = None
 
-    sugar_match = _SUGAR_RE.search(text)
+    sugar_match = _SUGAR_RE.search(normalized_vital_text)
     if sugar_match:
         try:
             blood_sugar = validate_vital_value("blood_sugar", float(sugar_match.group(1)))
@@ -200,36 +330,52 @@ def extract_vitals_deterministic(text: str) -> VitalReading:
     )
 
 
+def _strip_numeric_vital_mentions(text: str) -> str:
+    """Remove reported vital readings ('sugar 260', 'bp 160/100', 'spo2 89') before drug matching."""
+    cleaned = normalize_indic_digits(text)
+    for src, dst in _VITAL_SCRIPT_MAP:
+        cleaned = cleaned.replace(src, f" {dst} ")
+    cleaned = _BP_PAIR_RE.sub(" ", cleaned)
+    cleaned = _BP_SYS_ONLY_RE.sub(" ", cleaned)
+    cleaned = _SPO2_PREFIX_RE.sub(" ", cleaned)
+    cleaned = _SPO2_SUFFIX_RE.sub(" ", cleaned)
+    cleaned = _SUGAR_RE.sub(" ", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
 def _extract_medication_deterministic(
     transcript: str,
     care_plan: CarePlan | None,
 ) -> tuple[str | None, bool]:
     meds = list(care_plan.medication_rules) if care_plan is not None else []
     has_correction = bool(_CORRECTION_SPLIT_RE.search(transcript))
+    med_search_text = _strip_numeric_vital_mentions(transcript)
 
     if has_correction:
-        parts = [p.strip() for p in _CORRECTION_SPLIT_RE.split(transcript) if p.strip()]
+        parts = [p.strip() for p in _CORRECTION_SPLIT_RE.split(med_search_text) if p.strip()]
         for segment in reversed(parts):
             matched = match_medication(segment, meds) if meds else None
             if matched is not None:
                 return matched.drug_name, True
 
-    matched = match_medication(transcript, meds) if meds else None
+    matched = match_medication(med_search_text, meds) if meds else None
     if matched is not None:
         return matched.drug_name, has_correction
 
-    # If transcript explicitly mentions a medicine-like word not in plan, return it for UNKNOWN refusal.
+    # Schedule / meal-window questions without an explicit drug name must not invent unknown drugs.
+    if _SCHEDULE_QUERY_RE.search(transcript):
+        return None, has_correction
+
+    # If transcript explicitly mentions a medicine-like word not in plan, extract real non-filler drug tokens.
     if re.search(r"\b(?:goli|dawai|dawa|tablet|pill|kha\s*lu|le\s*lu|leni\s*hai|take)\b", transcript, re.I):
-        # Ignore vital/symptom-only phrases
         tokens = normalize_asr_text(transcript).split()
         candidate_tokens = [
             t
             for t in tokens
             if t not in _NON_DRUG_WORDS
-            and t not in {"bp", "sugar", "oxygen", "spo2", "chakkar", "saans", "seene", "dard"}
+            and t not in _VITAL_SYMPTOM_WORDS
             and not re.fullmatch(r"\d{1,3}", t)
         ]
-        # Keep numbers if attached to a candidate name like "azithromycin 500"
         if candidate_tokens:
             return " ".join(candidate_tokens[:3]).title(), has_correction
 
@@ -252,6 +398,7 @@ def _extract_deterministic_fallback(
     symptoms = match_red_flag_symptoms(clean_transcript, red_flags)
 
     med_query, self_corrected = _extract_medication_deterministic(clean_transcript, care_plan)
+    requested_slot = _extract_requested_slot(clean_transcript)
     device_rules = list(care_plan.device_rules) if care_plan is not None else []
     matched_device = match_device(clean_transcript, device_rules) if device_rules else None
 
@@ -281,6 +428,7 @@ def _extract_deterministic_fallback(
     return IntentExtraction(
         intent=intent,
         medication_query=med_query,
+        requested_slot=requested_slot,
         symptoms=symptoms,
         vitals=vitals,
         device_query=matched_device.device_name if matched_device is not None else None,
@@ -311,12 +459,15 @@ def _build_intent_prompt(clean_transcript: str, care_plan: CarePlan | None) -> s
         "1. If the speaker corrects themselves mid-sentence (e.g., 'Nahi nahi raat wali nahi, dopahar wali sugar pill', "
         "'Telma nahi, Ecosprin'), extract ONLY their final corrected target medication and set user_self_corrected=true.\n"
         "2. If they mention a drug NOT in the patient's active list (e.g. 'Azithromycin', 'Crocin'), preserve that exact drug name in medication_query — NEVER swap it to a plan drug.\n"
-        "3. Extract numeric vitals cleanly (spo2, bp_sys, bp_dia, blood_sugar).\n"
+        "3. For schedule/meal-timing questions without a named medicine (e.g. 'I just finished my lunch, which tablet should I take now?', 'After dinner kya lena hai?', 'Aaj kaunsi dawai hai?'), set intent='ask_schedule', medication_query=null, and set requested_slot ('morning' for breakfast, 'afternoon' for lunch, 'night' for dinner/bedtime).\n"
+        "4. NEVER put meal, timing, or filler words like 'finished lunch', 'which tablet', 'after meal', or 'medicine' into medication_query.\n"
+        "5. Extract numeric vitals cleanly (spo2, bp_sys, bp_dia, blood_sugar).\n"
         f"Patient Active Medications: {med_list}\n"
         f"{fenced}\n"
         "Return ONLY valid JSON:\n"
         '{"intent": "check_dose|confirm_take|check_history|report_vital|report_symptom|ask_schedule|device_help|uncertain", '
         '"medication_query": "string or null", '
+        '"requested_slot": "morning|afternoon|night|sos|null", '
         '"reported_vitals": {"spo2": null, "bp_sys": null, "bp_dia": null, "blood_sugar": null}, '
         '"symptoms": ["breathlessness", "dizziness", "chest_pain", "fever"], '
         '"device_query": "string or null", '
@@ -424,10 +575,33 @@ def _merge_with_deterministic(
     except ValueError:
         parsed_intent = det.intent
 
+    raw_slot = llm_json.get("requested_slot")
+    parsed_slot: DoseSlot | None = None
+    if isinstance(raw_slot, str) and raw_slot.strip():
+        try:
+            parsed_slot = DoseSlot(raw_slot.strip().lower())
+        except ValueError:
+            parsed_slot = None
+    if parsed_slot is None:
+        parsed_slot = det.requested_slot
+
     med_query = llm_json.get("medication_query")
     med_query_str = scrub_pii(str(med_query)).strip() if med_query else None
-    if not med_query_str:
+    if _is_meaningless_med_query(med_query_str, care_plan):
+        med_query_str = None
+    if not med_query_str and parsed_intent != IntentKind.ASK_SCHEDULE:
         med_query_str = det.medication_query
+
+    # If the utterance asks a schedule question with no real named medicine, always route to ASK_SCHEDULE.
+    if (
+        det.intent == IntentKind.ASK_SCHEDULE
+        and det.medication_query is None
+        and med_query_str is None
+    ):
+        parsed_intent = IntentKind.ASK_SCHEDULE
+
+    if parsed_intent == IntentKind.ASK_SCHEDULE and det.medication_query is None:
+        med_query_str = None
 
     lang = str(llm_json.get("detected_language") or llm_json.get("language") or fallback_lang).strip().lower()
     if lang not in {"english", "urdu", "hindi", "hinglish"}:
@@ -437,6 +611,7 @@ def _merge_with_deterministic(
     return IntentExtraction(
         intent=parsed_intent,
         medication_query=med_query_str,
+        requested_slot=parsed_slot,
         symptoms=merged_symptoms,
         vitals=merged_vitals,
         device_query=(

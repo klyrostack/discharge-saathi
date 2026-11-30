@@ -270,17 +270,21 @@ def _evaluate_vitals(
             if vitals.blood_sugar < 70.0:
                 instructions.append(_DEFAULT_SUGAR_LOW_HINGLISH)
             else:
+                rule_instr = sugar_rule.action_instruction_hinglish if sugar_rule else ""
+                is_mixed_hypo_rule = "meetha" in rule_instr.lower() or "< 70" in rule_instr
                 instructions.append(
-                    sugar_rule.action_instruction_hinglish
-                    if sugar_rule
-                    else _DEFAULT_SUGAR_HIGH_HINGLISH
+                    _DEFAULT_SUGAR_HIGH_HINGLISH
+                    if (not rule_instr or is_mixed_hypo_rule)
+                    else rule_instr
                 )
         elif warn_hit:
             warning_reasons.append(f"High Blood Sugar ({vitals.blood_sugar:g} mg/dL)")
+            rule_instr = sugar_rule.action_instruction_hinglish if sugar_rule else ""
+            is_mixed_hypo_rule = "meetha" in rule_instr.lower() or "< 70" in rule_instr
             instructions.append(
-                sugar_rule.action_instruction_hinglish
-                if sugar_rule
-                else _DEFAULT_SUGAR_HIGH_HINGLISH
+                _DEFAULT_SUGAR_HIGH_HINGLISH
+                if (not rule_instr or is_mixed_hypo_rule)
+                else rule_instr
             )
 
     unique_instructions = " ".join(dict.fromkeys(instructions)) if instructions else None
@@ -430,6 +434,42 @@ def evaluate_care_turn(
     }
     if med_intent_requested:
         if not intent.medication_query or not intent.medication_query.strip():
+            if intent.requested_slot is not None:
+                req_slot = intent.requested_slot
+                req_slot_meds = [m for m in meds if req_slot.value in m.dose_slots]
+                req_slot_due = [
+                    m.drug_name
+                    for m in req_slot_meds
+                    if _find_recent_taken_dose(m, recent_doses, eval_utc) is None
+                ]
+                req_slot_taken = [
+                    m.drug_name
+                    for m in req_slot_meds
+                    if _find_recent_taken_dose(m, recent_doses, eval_utc) is not None
+                ]
+                return SafetyDecision(
+                    verdict_code=VerdictCode.GENERAL_SCHEDULE_SUMMARY,
+                    is_safe=True,
+                    should_log_dose=False,
+                    facts_for_composer={
+                        "current_slot": slot.value,
+                        "due_meds_now": due_now,
+                        "taken_today": taken_today,
+                        "upcoming_meds": upcoming,
+                        "requested_slot": req_slot.value,
+                        "requested_slot_due": req_slot_due,
+                        "requested_slot_taken": req_slot_taken,
+                        "requested_slot_details": [
+                            {
+                                "drug_name": m.drug_name,
+                                "dosage_text": m.dosage_text,
+                                "food_instruction": m.food_instruction,
+                            }
+                            for m in req_slot_meds
+                            if m.drug_name in req_slot_due
+                        ],
+                    },
+                )
             return SafetyDecision(
                 verdict_code=VerdictCode.NEED_CLARIFICATION,
                 is_safe=True,
@@ -590,16 +630,52 @@ def evaluate_care_turn(
 
     # Rule 4: Daily schedule summary.
     if intent.intent == IntentKind.ASK_SCHEDULE:
+        facts: dict[str, Any] = {
+            "current_slot": slot.value,
+            "due_meds_now": due_now,
+            "taken_today": taken_today,
+            "upcoming_meds": upcoming,
+            "due_med_details": [
+                {
+                    "drug_name": m.drug_name,
+                    "dosage_text": m.dosage_text,
+                    "food_instruction": m.food_instruction,
+                }
+                for m in meds
+                if m.drug_name in due_now
+            ],
+        }
+        if intent.requested_slot is not None:
+            req_slot = intent.requested_slot
+            req_slot_meds = [m for m in meds if req_slot.value in m.dose_slots]
+            req_slot_due = [
+                m.drug_name
+                for m in req_slot_meds
+                if _find_recent_taken_dose(m, recent_doses, eval_utc) is None
+            ]
+            req_slot_taken = [
+                m.drug_name
+                for m in req_slot_meds
+                if _find_recent_taken_dose(m, recent_doses, eval_utc) is not None
+            ]
+            facts["requested_slot"] = req_slot.value
+            facts["requested_slot_due"] = req_slot_due
+            facts["requested_slot_taken"] = req_slot_taken
+            facts["requested_slot_details"] = [
+                {
+                    "drug_name": m.drug_name,
+                    "dosage_text": m.dosage_text,
+                    "food_instruction": m.food_instruction,
+                }
+                for m in req_slot_meds
+                if m.drug_name in req_slot_due
+            ]
+
         return SafetyDecision(
             verdict_code=VerdictCode.GENERAL_SCHEDULE_SUMMARY,
             is_safe=True,
             should_log_dose=False,
-            facts_for_composer={
-                "current_slot": slot.value,
-                "due_meds_now": due_now,
-                "taken_today": taken_today,
-                "upcoming_meds": upcoming,
-            },
+            facts_for_composer=facts,
         )
 
     return SafetyDecision(

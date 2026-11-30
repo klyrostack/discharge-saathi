@@ -36,9 +36,9 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: Optional[str] = Field(default=None, repr=False)
     SARVAM_API_KEY: Optional[str] = Field(default=None, repr=False)
     OPENROUTER_API_KEY: Optional[str] = Field(default=None, repr=False)
-    GEMINI_MODEL: str = Field(default="gemini-2.5-flash")
-    GROQ_MODEL: str = Field(default="llama-3.3-70b-versatile")
-    OPENROUTER_TEXT_MODEL: str = Field(default="meta-llama/llama-3.3-70b-instruct:free")
+    GEMINI_MODEL: str = Field(default="gemini-3-flash-preview")
+    GROQ_MODEL: str = Field(default="openai/gpt-oss-20b")
+    OPENROUTER_TEXT_MODEL: str = Field(default="google/gemma-4-26b-a4b-it:free")
     AI_TIMEOUT_SECONDS: float = Field(default=12.0, ge=2.0, le=30.0)
 
     MAX_UPLOAD_MB: int = Field(default=10, ge=1, le=50)

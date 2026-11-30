@@ -38,6 +38,8 @@ _SCRIPT_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("सुबह", "subah"),
     ("दोपहर", "dopahar"),
     ("रात", "raat"),
+    ("खाना", "khana"),
+    ("नाश्ता", "nashta"),
     ("सांस", "saans"),
     ("फूल", "phool"),
     ("ऑक्सीजन", "oxygen"),
@@ -62,6 +64,8 @@ _SCRIPT_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("صبح", "subah"),
     ("دوپہر", "dopahar"),
     ("رات", "raat"),
+    ("کھانا", "khana"),
+    ("ناشتہ", "nashta"),
     ("سانس", "saans"),
     ("پھول", "phool"),
     ("آکسیجن", "oxygen"),
@@ -107,6 +111,8 @@ _PHRASE_NORMALIZATIONS: tuple[tuple[str, str], ...] = (
     ("capsule", "goli"),
     ("pill", "goli"),
     ("oxymeter", "oximeter"),
+    ("saans full", "saans phool"),
+    ("sans full", "saans phool"),
     ("saans ki machine", "oxygen machine"),
     ("saans machine", "oxygen machine"),
 )
@@ -159,11 +165,19 @@ _GENERIC_FILLER_TOKENS: frozenset[str] = frozenset(
         "or",
         "pe",
         "please",
+        "right",
         "se",
         "should",
         "strip",
+        "tablet",
+        "tablets",
         "take",
         "taken",
+        "lunch",
+        "dinner",
+        "breakfast",
+        "meal",
+        "finished",
         "tha",
         "thi",
         "this",
@@ -231,11 +245,22 @@ class LexiconMatch(Generic[T]):
     match_kind: str
 
 
+_DIGIT_TRANSLATION = str.maketrans(
+    "०१२३४५६७८९۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩",
+    "012345678901234567890123456789",
+)
+
+
+def normalize_indic_digits(text: str) -> str:
+    """Convert Devanagari and Perso-Arabic digits into ASCII 0-9 while preserving punctuation."""
+    return text.translate(_DIGIT_TRANSLATION) if text else ""
+
+
 def normalize_asr_text(text: str) -> str:
     """Normalize multilingual Hinglish/Urdu/Hindi ASR text into clean Romanized tokens."""
     if not text:
         return ""
-    cleaned = unicodedata.normalize("NFKC", text).lower().strip()
+    cleaned = unicodedata.normalize("NFKC", normalize_indic_digits(text)).lower().strip()
     for src, dst in _SCRIPT_REPLACEMENTS:
         cleaned = cleaned.replace(src, f" {dst} ")
     cleaned = _PUNCTUATION_RE.sub(" ", cleaned)

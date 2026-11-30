@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import datetime, timezone
+import json
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -12,6 +13,7 @@ from sqlmodel import Session
 from app.core.config import Settings
 from app.core.security import rate_limiter
 from app.db import (
+    CarePlan,
     DEMO_PATIENT_ID,
     create_db_engine,
     get_active_care_plan,
@@ -313,6 +315,101 @@ def test_voice_turn_end_to_end_all_required_scenarios(
         assert b4["safety_decision"]["verdict_code"] == "UNKNOWN_MEDICATION_REFUSE"
         assert b4["safety_decision"]["is_safe"] is False
         assert any(a["alert_type"] == "unknown_drug" for a in b4["dashboard"]["alerts"])
+
+    rate_limiter.reset()
+    reset_engine()
+
+
+def test_lunch_schedule_query_never_hallucinates_unknown_drug_even_with_bad_llm_output(
+    tmp_path: Path, monkeypatch
+) -> None:
+    db_file = tmp_path / "schedule_regression.db"
+    rate_limiter.reset()
+    reset_engine()
+    app_settings = Settings(DATABASE_URL=f"sqlite:///{db_file}")
+
+    # Pin clock at 07:15 PM IST (Night slot) while testing lunch sample clip!
+    night_utc = datetime(2026, 11, 30, 19, 15, tzinfo=IST).astimezone(timezone.utc)
+    monkeypatch.setattr("app.api.routes.utc_now", lambda: night_utc)
+
+    # Simulate an LLM hallucinating "Finished Lunch Which" as medication_query
+    def bad_groq_handler(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "intent": "check_dose",
+                                    "medication_query": "Finished Lunch Which",
+                                    "requested_slot": None,
+                                    "reported_vitals": {},
+                                    "symptoms": [],
+                                    "detected_language": "english",
+                                    "confidence": 0.91,
+                                }
+                            )
+                        }
+                    }
+                ]
+            },
+        )
+
+    plan = CarePlan(
+        patient_id=DEMO_PATIENT_ID,
+        discharge_date="2026-11-27",
+        hospital_note_summary="Test",
+        source_type="seeded_demo",
+        red_flag_symptoms=[],
+        medication_rules=[],
+        device_rules=[],
+    )
+
+    async def _run_intent():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(bad_groq_handler)) as client:
+            return await extract_intent(
+                "I just finished my lunch, which tablet should I take now?",
+                plan,
+                language_hint="auto",
+                settings=Settings(GROQ_API_KEY="groq_test"),
+                http_client=client,
+            )
+
+    repaired = asyncio.run(_run_intent())
+    assert repaired.intent == IntentKind.ASK_SCHEDULE
+    assert repaired.medication_query is None
+    assert repaired.requested_slot is not None and repaired.requested_slot.value == "afternoon"
+
+    # Also verify Hindi & Urdu numerals + script vital extraction deterministically
+    v_hindi = extract_vitals_deterministic("सांस फूल रही है, ऑक्सीजन मीटर 89 दिखा रहा है।")
+    assert v_hindi.spo2 == 89.0
+    v_urdu = extract_vitals_deterministic("میرا سر چکر کھا رہا ہے اور شوگر ۲۶۰ آ رہی ہے")
+    assert v_urdu.blood_sugar == 260.0
+
+    # End-to-end API route check with text_query during Night slot
+    async def broken_edge(_text: str, _lang: str) -> bytes:
+        raise TimeoutError("skip edge network in offline test")
+
+    monkeypatch.setattr("app.services.tts_service._synthesize_edge_tts", broken_edge)
+    app = create_app(app_settings)
+    with TestClient(app) as client:
+        res = client.post(
+            "/api/voice-turn",
+            data={
+                "patient_id": DEMO_PATIENT_ID,
+                "language_hint": "auto",
+                "text_query": "I just finished my lunch, which tablet should I take now?",
+            },
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["intent"]["intent"] == "ask_schedule"
+        assert body["intent"]["medication_query"] is None
+        assert body["safety_decision"]["verdict_code"] == "GENERAL_SCHEDULE_SUMMARY"
+        assert "Ecosprin 75mg" in body["patient_reply_text"]
+        assert "Glycomet-GP 1" in body["patient_reply_text"]
 
     rate_limiter.reset()
     reset_engine()

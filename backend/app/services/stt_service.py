@@ -2,10 +2,9 @@
 
 import base64
 from collections.abc import Sequence
-import json
 import re
 import time
-from typing import Any, Literal, Optional
+from typing import Literal, Optional
 
 import httpx
 from pydantic import BaseModel, Field
@@ -14,6 +13,7 @@ from app.core.config import Settings, get_settings
 from app.core.logging import get_logger
 from app.core.security import validate_audio_bytes
 from app.db.privacy import scrub_pii
+from app.services.llm_client import extract_gemini_text, parse_json_object
 
 logger = get_logger(__name__)
 
@@ -298,20 +298,14 @@ async def _transcribe_gemini(
         timeout=httpx.Timeout(timeout_s),
     )
     response.raise_for_status()
-    payload = response.json()
-    candidates = payload.get("candidates") or []
-    parts = (candidates[0].get("content") or {}).get("parts") or [] if candidates else []
-    raw_text = "".join(str(p.get("text", "")) for p in parts).strip()
+    raw_text = extract_gemini_text(response.json())
     if not raw_text:
         return "", None
-    cleaned_json = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text, flags=re.IGNORECASE).strip()
     try:
-        parsed = json.loads(cleaned_json)
-        if isinstance(parsed, dict):
-            return str(parsed.get("transcript", "")), parsed.get("detected_language")
-    except json.JSONDecodeError:
-        pass
-    return raw_text, None
+        parsed = parse_json_object(raw_text)
+        return str(parsed.get("transcript", "")), parsed.get("detected_language")
+    except ValueError:
+        return raw_text, None
 
 
 def _build_provider_order(settings: Settings, language_hint: str) -> list[Literal["sarvam", "groq", "gemini"]]:

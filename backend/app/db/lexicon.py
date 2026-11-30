@@ -287,7 +287,11 @@ def _score_candidate(
         shared = set(specific_query) & set(specific_cand)
         if shared:
             longest_shared = max(len(t) for t in shared)
-            if longest_shared >= 4 or "bp" in shared:
+            has_med_context = any(
+                w in norm_query.split()
+                for w in ("goli", "wali", "medicine", "strip", "dose", "dawa", "dawai")
+            )
+            if longest_shared >= 4 or ("bp" in shared and has_med_context):
                 coverage = len(shared) / max(len(specific_cand), 1)
                 base = 0.87 if is_primary else 0.84
                 last_pos = max(norm_query.rfind(tok) for tok in shared)

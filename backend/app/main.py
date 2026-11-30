@@ -11,7 +11,7 @@ from sqlmodel import Session
 from app.api.routes import router as api_router
 from app.core.config import Settings, get_settings
 from app.core.logging import get_logger
-from app.db import get_engine, init_db, seed_demo_patient
+from app.db import create_db_engine, get_engine, get_session, init_db, seed_demo_patient
 
 logger = get_logger(__name__)
 
@@ -21,8 +21,9 @@ async def lifespan(application: FastAPI):
     """Initialize DB tables, seed demo patient idempotently, and log provider flags."""
     settings_fn = application.dependency_overrides.get(get_settings, get_settings)
     settings = settings_fn()
-    engine = init_db()
-    with Session(engine) as session:
+    db_engine = getattr(application.state, "db_engine", None) or get_engine()
+    init_db(db_engine)
+    with Session(db_engine) as session:
         seed_demo_patient(session)
 
     providers = settings.provider_status()
@@ -35,6 +36,8 @@ async def lifespan(application: FastAPI):
     else:
         logger.info("Starting DischargeSaathi with all AI providers configured.")
     yield
+    if getattr(application.state, "owns_db_engine", False):
+        db_engine.dispose()
 
 
 def create_app(settings_override: Settings | None = None) -> FastAPI:
@@ -48,7 +51,16 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     if settings_override is not None:
+        custom_engine = create_db_engine(settings.DATABASE_URL, echo=settings.SQL_ECHO)
+        application.state.db_engine = custom_engine
+        application.state.owns_db_engine = True
         application.dependency_overrides[get_settings] = lambda: settings
+
+        def _override_session():
+            with Session(custom_engine) as session:
+                yield session
+
+        application.dependency_overrides[get_session] = _override_session
 
     application.add_middleware(
         CORSMiddleware,
@@ -60,14 +72,16 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
 
     @application.exception_handler(HTTPException)
     async def _http_exception_handler(_request: Request, exc: HTTPException) -> JSONResponse:
+        headers = dict(exc.headers or {})
+        error_code = headers.pop("X-Error-Code", None) or f"HTTP_{exc.status_code}"
         return JSONResponse(
             status_code=exc.status_code,
             content={
                 "error": str(exc.detail),
-                "code": f"HTTP_{exc.status_code}",
+                "code": error_code,
                 "detail": exc.detail,
             },
-            headers=exc.headers,
+            headers=headers or None,
         )
 
     @application.exception_handler(RequestValidationError)

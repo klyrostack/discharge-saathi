@@ -1,6 +1,6 @@
 """Tests for Database Feature 2: Demo Patient Seeder, IST Reset & Multilingual Lexicon."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 import pytest

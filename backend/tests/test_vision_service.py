@@ -14,7 +14,6 @@ from sqlmodel import Session, select
 from app.core.config import Settings
 from app.core.security import rate_limiter
 from app.db import (
-    AlertEvent,
     DEMO_PATIENT_ID,
     DoseLog,
     DoseSlot,
@@ -26,7 +25,6 @@ from app.db import (
     seed_demo_patient,
 )
 from app.main import create_app
-from app.services import vision_service
 from app.services.vision_service import (
     VisionServiceError,
     identify_pill_or_device,

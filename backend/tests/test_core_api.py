@@ -12,7 +12,7 @@ from starlette.datastructures import Headers
 from app.core.config import Settings, get_settings
 from app.core.logging import redact_secrets_and_pii
 from app.core.security import rate_limiter, validate_upload, wrap_untrusted_text
-from app.db import DEMO_PATIENT_ID, AlertEvent, get_session, reset_engine
+from app.db import DEMO_PATIENT_ID, get_session, reset_engine
 from app.main import create_app
 
 

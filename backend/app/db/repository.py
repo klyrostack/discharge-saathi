@@ -23,7 +23,6 @@ from app.db.models import (
     DeviceRuleCreate,
     DeviceRuleRead,
     DoseLog,
-    DoseLogRead,
     DoseSlot,
     DoseSource,
     DoseStatus,
@@ -62,6 +61,17 @@ class MedicationScheduleItem(SQLModel):
     locked_until_utc: Optional[datetime] = None
 
 
+class WhatsAppSummary(SQLModel):
+    """Concise English + Hindi caregiver summary formatted for wa.me sharing."""
+
+    patient_id: str
+    patient_name: str
+    summary_text: str
+    wa_me_url: str
+    has_critical_alerts: bool = False
+    generated_at_ist: str
+
+
 class DashboardSnapshot(SQLModel):
     """Caregiver dashboard feed payload built in minimal DB queries."""
 
@@ -74,6 +84,7 @@ class DashboardSnapshot(SQLModel):
     device_rules: list[DeviceRuleRead]
     alerts: list[AlertEventRead]
     latest_voice_audit: Optional[VoiceAuditLogRead] = None
+    whatsapp_summary: Optional[WhatsAppSummary] = None
 
 
 @dataclass(frozen=True)

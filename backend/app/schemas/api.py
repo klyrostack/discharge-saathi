@@ -10,6 +10,7 @@ from app.db.models import (
     FoodInstruction,
 )
 from app.db.repository import DashboardSnapshot
+from app.schemas.safety import IntentExtraction, SafetyDecision
 
 NonBlankShortStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
 
@@ -82,6 +83,34 @@ class CarePlanUpsertRequest(BaseModel):
     devices: list[DeviceRuleInput] = Field(default_factory=list)
 
 
+class VoiceTraceTelemetry(BaseModel):
+    """Per-stage latency and provider audit telemetry for the Judge Voice Trace panel."""
+
+    stt_ms: int = Field(ge=0)
+    intent_ms: int = Field(ge=0)
+    safety_ms: int = Field(ge=0)
+    tts_ms: int = Field(ge=0)
+    total_ms: int = Field(ge=0)
+    providers_used: dict[str, str]
+
+
+class VoiceTurnResponse(BaseModel):
+    """End-to-end voice turn result combining safety, spoken audio, and caregiver dashboard."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    transcript: str
+    detected_language: str
+    intent: IntentExtraction
+    safety_decision: SafetyDecision
+    patient_reply_text: str
+    caregiver_summary_en: str
+    audio_base64: Optional[str] = None
+    audio_mime_type: Optional[str] = None
+    voice_trace: VoiceTraceTelemetry
+    dashboard: DashboardSnapshot
+
+
 __all__ = [
     "CarePlanUpsertRequest",
     "DashboardSnapshot",
@@ -89,4 +118,6 @@ __all__ = [
     "ErrorResponse",
     "HealthResponse",
     "MedicationRuleInput",
+    "VoiceTraceTelemetry",
+    "VoiceTurnResponse",
 ]

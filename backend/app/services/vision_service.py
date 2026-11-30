@@ -24,11 +24,11 @@ from app.db.models import (
 )
 from app.db.privacy import scrub_pii
 from app.schemas.safety import IntentExtraction, IntentKind, SafetyDecision, VerdictCode
+from app.services.llm_client import post_gemini_json, post_openai_compat_json
 from app.services.safety_engine import evaluate_care_turn
 
 logger = get_logger(__name__)
 
-_GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 _OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 _OPENROUTER_VISION_MODEL = "google/gemini-2.0-flash-exp:free"
 
@@ -244,22 +244,6 @@ def normalize_indian_schedule(
     return dedup_slots, food, inferred_interval, needs_verification
 
 
-def _strip_json_fences(raw_text: str) -> str:
-    cleaned = raw_text.strip()
-    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.IGNORECASE).strip()
-    return cleaned
-
-
-def _parse_json_object(raw_text: str) -> dict[str, Any]:
-    cleaned = _strip_json_fences(raw_text)
-    if not cleaned:
-        raise ValueError("Empty LLM response")
-    parsed = json.loads(cleaned)
-    if not isinstance(parsed, dict):
-        raise ValueError("Expected JSON object from vision model")
-    return parsed
-
-
 async def _call_gemini_vision(
     client: httpx.AsyncClient,
     *,
@@ -270,38 +254,21 @@ async def _call_gemini_vision(
     model_name: str,
     timeout_s: float,
 ) -> dict[str, Any]:
-    url = f"{_GEMINI_API_BASE}/{model_name}:generateContent"
-    body = {
-        "contents": [
+    return await post_gemini_json(
+        client,
+        api_key=api_key,
+        model=model_name,
+        parts=[
+            {"text": prompt_text},
             {
-                "parts": [
-                    {"text": prompt_text},
-                    {
-                        "inline_data": {
-                            "mime_type": mime_type,
-                            "data": base64.b64encode(file_bytes).decode("ascii"),
-                        }
-                    },
-                ]
-            }
+                "inline_data": {
+                    "mime_type": mime_type,
+                    "data": base64.b64encode(file_bytes).decode("ascii"),
+                }
+            },
         ],
-        "generationConfig": {
-            "temperature": 0.0,
-            "responseMimeType": "application/json",
-        },
-    }
-    response = await client.post(
-        url,
-        headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
-        json=body,
-        timeout=httpx.Timeout(timeout_s),
+        timeout_s=timeout_s,
     )
-    response.raise_for_status()
-    payload = response.json()
-    candidates = payload.get("candidates") or []
-    parts = (candidates[0].get("content") or {}).get("parts") or [] if candidates else []
-    raw_text = "".join(str(p.get("text", "")) for p in parts)
-    return _parse_json_object(raw_text)
 
 
 async def _call_openrouter_vision(
@@ -314,11 +281,12 @@ async def _call_openrouter_vision(
     timeout_s: float,
 ) -> dict[str, Any]:
     data_uri = f"data:{mime_type};base64,{base64.b64encode(file_bytes).decode('ascii')}"
-    body = {
-        "model": _OPENROUTER_VISION_MODEL,
-        "temperature": 0.0,
-        "response_format": {"type": "json_object"},
-        "messages": [
+    return await post_openai_compat_json(
+        client,
+        url=_OPENROUTER_URL,
+        api_key=api_key,
+        model=_OPENROUTER_VISION_MODEL,
+        messages=[
             {
                 "role": "user",
                 "content": [
@@ -327,21 +295,8 @@ async def _call_openrouter_vision(
                 ],
             }
         ],
-    }
-    response = await client.post(
-        _OPENROUTER_URL,
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        },
-        json=body,
-        timeout=httpx.Timeout(timeout_s),
+        timeout_s=timeout_s,
     )
-    response.raise_for_status()
-    payload = response.json()
-    choices = payload.get("choices") or []
-    content = (choices[0].get("message") or {}).get("content", "") if choices else ""
-    return _parse_json_object(str(content))
 
 
 async def _run_multimodal_json(

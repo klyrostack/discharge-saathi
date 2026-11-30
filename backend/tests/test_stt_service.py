@@ -1,8 +1,6 @@
 """Tests for Backend Feature 2: Multilingual Code-Switched STT Pipeline."""
 
 import asyncio
-import json
-from urllib.parse import parse_qs
 
 from fastapi import HTTPException
 import httpx

@@ -50,6 +50,9 @@ class IntentExtraction(BaseModel):
     language: str = Field(default="hinglish", max_length=32)
     raw_utterance: str = Field(default="", max_length=2000)
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    user_self_corrected: bool = False
+    extractor_provider: str = Field(default="deterministic", max_length=64)
+    extractor_latency_ms: int = Field(default=0, ge=0)
 
 
 class SafetyDecision(BaseModel):

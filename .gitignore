@@ -1,0 +1,31 @@
+# Environment & Secrets (NEVER commit real keys)
+.env
+.env.*
+!.env.example
+
+# Python / FastAPI
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local SQLite Demo DB
+*.db
+*.db-wal
+*.db-shm
+*.sqlite3
+
+# Frontend / Node / Vite
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# IDE & OS
+.DS_Store
+.vscode/
+.idea/

@@ -1,24 +1,45 @@
 """Core FastAPI routes for health, dashboard, care-plan activation, and demo reset."""
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from datetime import timedelta
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from app.core.config import Settings, get_settings
-from app.core.security import enforce_rate_limit
+from app.core.security import enforce_rate_limit, validate_upload
 from app.db import (
+    AlertSeverity,
+    AlertType,
     CarePlanCreate,
     DEMO_PATIENT_ID,
     DeviceRuleCreate,
+    DoseLog,
+    DoseSource,
+    DoseStatus,
     MedicationRuleCreate,
     Patient,
     check_db_health,
+    get_active_care_plan,
     get_dashboard_snapshot,
     get_session,
+    ist_today_bounds,
+    record_dose_decision,
     replace_active_care_plan,
     reset_demo_patient,
+    utc_now,
 )
 from app.schemas.api import CarePlanUpsertRequest, DashboardSnapshot, HealthResponse
+from app.schemas.safety import VerdictCode
+from app.services.vision_service import (
+    ALLOWED_DISCHARGE_MIME_TYPES,
+    ALLOWED_IMAGE_MIME_TYPES,
+    ParsedDischargePlan,
+    PillCheckResponse,
+    VisionServiceError,
+    identify_pill_or_device,
+    parse_discharge_document,
+)
 
 router = APIRouter(prefix="/api", tags=["core"])
 
@@ -155,3 +176,126 @@ def reset_demo(session: Session = Depends(get_session)) -> DashboardSnapshot:
             detail="Failed to reload seeded demo patient",
         )
     return snapshot
+
+
+@router.post(
+    "/parse-discharge",
+    response_model=ParsedDischargePlan,
+    dependencies=[Depends(enforce_rate_limit)],
+)
+async def parse_discharge(
+    file: UploadFile = File(...),
+    settings: Settings = Depends(get_settings),
+) -> ParsedDischargePlan:
+    """Parse an uploaded hospital discharge image or PDF into structured CarePlan rules."""
+    validated = await validate_upload(
+        file,
+        ALLOWED_DISCHARGE_MIME_TYPES,
+        max_mb=settings.MAX_UPLOAD_MB,
+    )
+    try:
+        return await parse_discharge_document(
+            validated.data,
+            validated.content_type,
+            settings=settings,
+        )
+    except VisionServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.post(
+    "/check-pill",
+    response_model=PillCheckResponse,
+    dependencies=[Depends(enforce_rate_limit)],
+)
+async def check_pill_strip(
+    file: UploadFile = File(...),
+    patient_id: str = Form(default=DEMO_PATIENT_ID),
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> PillCheckResponse:
+    """Identify a pill strip or device display photo and run deterministic safety checks."""
+    if session.get(Patient, patient_id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Patient '{patient_id}' not found",
+        )
+
+    validated = await validate_upload(
+        file,
+        ALLOWED_IMAGE_MIME_TYPES,
+        max_mb=settings.MAX_UPLOAD_MB,
+    )
+
+    now_utc = utc_now()
+    active_plan = get_active_care_plan(session, patient_id)
+    today_start, _ = ist_today_bounds(now_utc)
+    max_interval = (
+        max((m.min_interval_hours for m in active_plan.medication_rules), default=24.0)
+        if active_plan is not None
+        else 24.0
+    )
+    window_start = min(today_start, now_utc - timedelta(hours=max_interval))
+    recent_doses = list(
+        session.exec(
+            select(DoseLog).where(
+                DoseLog.patient_id == patient_id,
+                DoseLog.logged_at_utc >= window_start,
+            )
+        ).all()
+    )
+
+    try:
+        result = await identify_pill_or_device(
+            validated.data,
+            validated.content_type,
+            active_plan,
+            recent_doses=recent_doses,
+            now_utc=now_utc,
+            settings=settings,
+        )
+    except VisionServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+    decision = result.safety_decision
+    if decision is not None and (decision.should_log_blocked_attempt or decision.escalate_caregiver):
+        alert_type: AlertType | None = None
+        severity: AlertSeverity | None = None
+        if decision.verdict_code == VerdictCode.BLOCK_DOUBLE_DOSE:
+            alert_type = AlertType.DOUBLE_DOSE_BLOCKED
+            severity = AlertSeverity.WARNING
+        elif decision.verdict_code == VerdictCode.VITAL_CRITICAL_RED_FLAG:
+            alert_type = AlertType.VITAL_RED_FLAG
+            severity = AlertSeverity.CRITICAL
+        elif decision.verdict_code == VerdictCode.VITAL_WARNING_DEVICE_GUIDE:
+            alert_type = AlertType.VITAL_RED_FLAG
+            severity = AlertSeverity.WARNING
+        elif decision.verdict_code == VerdictCode.UNKNOWN_MEDICATION_REFUSE:
+            alert_type = AlertType.UNKNOWN_DRUG
+            severity = AlertSeverity.WARNING
+
+        if alert_type is not None:
+            record_dose_decision(
+                session,
+                patient_id=patient_id,
+                medication_rule_id=(
+                    decision.matched_med.id
+                    if decision.should_log_blocked_attempt and decision.matched_med is not None
+                    else None
+                ),
+                status=(
+                    DoseStatus.BLOCKED_DOUBLE_DOSE
+                    if decision.should_log_blocked_attempt and decision.matched_med is not None
+                    else None
+                ),
+                source=DoseSource.PILL_CAMERA,
+                note_en=decision.blocked_reason_en or result.patient_message_en,
+                logged_at_utc=now_utc,
+                alert_severity=severity,
+                alert_type=alert_type,
+                alert_summary_en=decision.blocked_reason_en or result.patient_message_en,
+                alert_patient_message=result.patient_message_hinglish,
+            )
+            result.caregiver_alert_logged = True
+
+    return result

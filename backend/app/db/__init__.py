@@ -20,6 +20,7 @@ from app.db.lexicon import (
     normalize_asr_text,
     resolve_device_mention,
     resolve_medication_mention,
+    suggest_indian_drug_aliases,
 )
 from app.db.models import (
     VITAL_NUMERIC_BOUNDS,
@@ -53,6 +54,7 @@ from app.db.models import (
     VoiceAuditLog,
     VoiceAuditLogCreate,
     VoiceAuditLogRead,
+    utc_now,
     validate_vital_value,
 )
 from app.db.privacy import (
@@ -152,6 +154,8 @@ __all__ = [
     "scrub_dict_pii",
     "scrub_pii",
     "seed_demo_patient",
+    "suggest_indian_drug_aliases",
     "today_ist_at_utc",
+    "utc_now",
     "validate_vital_value",
 ]

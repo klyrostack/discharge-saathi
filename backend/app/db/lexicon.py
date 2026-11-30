@@ -441,3 +441,83 @@ def match_red_flag_symptoms(
             detected.append(symptom)
 
     return detected
+
+
+_DRUG_ALIAS_ENRICHMENTS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
+    (
+        ("telma", "telmisartan"),
+        ("telma", "bp ki goli", "neeli goli", "blood pressure pill"),
+    ),
+    (
+        ("ecosprin", "aspirin", "clopidogrel", "ecosprin av"),
+        ("ecosprin", "khoon patla karne ki goli", "heart pill"),
+    ),
+    (
+        ("glycomet", "metformin", "glimepiride", "sitagliptin"),
+        ("glycomet", "metformin", "sugar ki goli", "diabetes pill"),
+    ),
+    (
+        ("glargine", "insulin", "lantus", "mixtard"),
+        ("insulin", "sugar injection", "raat ka injection"),
+    ),
+    (
+        ("dolo", "paracetamol", "crocin", "calpol"),
+        ("dolo", "paracetamol", "bukhar ki goli", "dard ki goli"),
+    ),
+    (
+        ("atorva", "atorvastatin", "rosuvastatin", "rosuvas"),
+        ("cholesterol ki goli", "heart pill", "raat wali goli"),
+    ),
+    (
+        ("pan", "pantoprazole", "rabeprazole", "omeprazole", "pan d"),
+        ("gas ki goli", "acidity pill", "khali pet wali goli"),
+    ),
+)
+
+_PURPOSE_ALIAS_ENRICHMENTS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
+    (("blood pressure", "hypertension", "bp"), ("bp ki goli", "blood pressure pill")),
+    (("diabetes", "sugar", "glucose"), ("sugar ki goli", "diabetes pill")),
+    (("fever", "pain", "bukhar", "dard"), ("bukhar ki goli", "dard ki goli")),
+    (("heart", "cardiac", "thinner", "angioplasty"), ("heart pill", "khoon patla karne ki goli")),
+    (("acidity", "gastric", "ulcer", "reflux"), ("gas ki goli", "acidity pill")),
+)
+
+
+def suggest_indian_drug_aliases(
+    drug_name: str,
+    generic_name: str = "",
+    purpose_simple: str = "",
+    existing_aliases: Sequence[str] = (),
+) -> list[str]:
+    """Enrich extracted medication names with Indian Hinglish/Urdu aliases."""
+    haystack = normalize_asr_text(f"{drug_name} {generic_name}")
+    purpose_norm = normalize_asr_text(purpose_simple)
+
+    merged: list[str] = []
+    seen: set[str] = set()
+
+    def _add(alias: str) -> None:
+        cleaned = alias.strip()
+        key = cleaned.lower()
+        if cleaned and len(cleaned) <= 160 and key not in seen:
+            seen.add(key)
+            merged.append(cleaned)
+
+    for alias in existing_aliases:
+        _add(alias)
+
+    base_token = normalize_asr_text(drug_name).split()
+    if base_token:
+        _add(base_token[0])
+
+    for triggers, aliases in _DRUG_ALIAS_ENRICHMENTS:
+        if any(re.search(rf"\b{re.escape(trig)}\b", haystack) for trig in triggers):
+            for alias in aliases:
+                _add(alias)
+
+    for triggers, aliases in _PURPOSE_ALIAS_ENRICHMENTS:
+        if any(re.search(rf"\b{re.escape(trig)}\b", purpose_norm) for trig in triggers):
+            for alias in aliases:
+                _add(alias)
+
+    return merged[:20]

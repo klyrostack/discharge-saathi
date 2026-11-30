@@ -123,7 +123,7 @@ export interface CareSessionContextValue {
     targetPatientId?: string,
     signal?: AbortSignal,
   ) => Promise<DashboardSnapshot | null>;
-  resetDemoAndSync: () => Promise<void>;
+  resetDemoAndSync: () => Promise<boolean>;
   clearLocalCache: () => void;
 }
 
@@ -237,7 +237,7 @@ export function CareSessionProvider({
     [patientId],
   );
 
-  const resetDemoAndSync = useCallback(async () => {
+  const resetDemoAndSync = useCallback(async (): Promise<boolean> => {
     setIsResetting(true);
     try {
       const snapshot = await resetDemoSession();
@@ -246,6 +246,7 @@ export function CareSessionProvider({
       setPatientIdState(snapshot.patient.id);
       setConnectionStatus("connected");
       setLastError(null);
+      return true;
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Failed to reset demo session.";
@@ -253,6 +254,7 @@ export function CareSessionProvider({
       if (error instanceof ApiError && (error.isNetworkError || error.isTimeout)) {
         setConnectionStatus("offline");
       }
+      return false;
     } finally {
       setIsResetting(false);
     }

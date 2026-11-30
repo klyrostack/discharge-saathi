@@ -163,7 +163,7 @@ describe("Frontend Feature 1 — App Shell, Split-Screen Judge View & ErrorBound
     expect(screen.getByTestId("discharge-setup-panel")).toBeInTheDocument();
 
     // Change spoken language to Urdu and confirm top badge updates
-    await user.click(screen.getByRole("radio", { name: /urdu/i }));
+    await user.click(screen.getByRole("radio", { name: /^urdu\b/i }));
     expect(screen.getByTestId("language-status-badge")).toHaveTextContent("Urdu");
 
     // Switch back via mobile Family tab

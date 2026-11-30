@@ -30,6 +30,7 @@ export function SplitScreenJudgeShell({
     patientId,
     preferredLanguage,
     dashboard,
+    latestVoiceTurn,
     connectionStatus,
     isLoadingDashboard,
     isResetting,
@@ -51,12 +52,16 @@ export function SplitScreenJudgeShell({
   const handleSelectDesktopTab = (tab: InspectorTab) => {
     setInspectorTab(tab);
     setMobileTab(tab === "caregiver" ? "family" : "setup");
+    if (tab === "caregiver") {
+      void refreshDashboard(patientId);
+    }
   };
 
   const handleSelectMobileTab = (tab: MobileTab) => {
     setMobileTab(tab);
     if (tab === "family") {
       setInspectorTab("caregiver");
+      void refreshDashboard(patientId);
     } else if (tab === "setup") {
       setInspectorTab("setup");
     }
@@ -67,6 +72,7 @@ export function SplitScreenJudgeShell({
   const caregiverView = caregiverSlot ?? (
     <CaregiverOverviewPanel
       dashboard={dashboard}
+      latestVoiceTurn={latestVoiceTurn}
       isLoading={isLoadingDashboard}
       onRefresh={() => void refreshDashboard(patientId)}
     />

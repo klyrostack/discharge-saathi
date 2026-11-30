@@ -3,6 +3,7 @@ import type {
   DashboardSnapshot,
   HealthResponse,
   LanguageMode,
+  ParsedDischargePlan,
   PillCheckResponse,
   VoiceTurnResponse,
   WhatsAppSummary,
@@ -379,6 +380,26 @@ export function submitPillCheck({
   formData.append("file", file, file.name || "pill-photo.jpg");
 
   return apiFetch<PillCheckResponse>("/api/check-pill", {
+    method: "POST",
+    body: formData,
+    signal,
+  });
+}
+
+/** Uploads a hospital discharge summary (PDF/image) to `POST /api/parse-discharge`. */
+export function parseDischargeDocument(
+  file: File,
+  signal?: AbortSignal,
+): Promise<ParsedDischargePlan> {
+  validateUploadFile(file, {
+    allowedExtensions: [".pdf", ".jpg", ".jpeg", ".png", ".webp"],
+    allowedMimeTypes: ["application/pdf", "image/jpeg", "image/png", "image/webp"],
+  });
+
+  const formData = new FormData();
+  formData.append("file", file, file.name || "discharge-summary");
+
+  return apiFetch<ParsedDischargePlan>("/api/parse-discharge", {
     method: "POST",
     body: formData,
     signal,

@@ -1,6 +1,15 @@
 """Database layer exports for DischargeSaathi."""
 
 from app.db.engine import create_db_engine, get_engine, get_session, init_db, reset_engine
+from app.db.lexicon import (
+    LexiconMatch,
+    match_device,
+    match_medication,
+    match_red_flag_symptoms,
+    normalize_asr_text,
+    resolve_device_mention,
+    resolve_medication_mention,
+)
 from app.db.models import (
     AlertEvent,
     AlertEventCreate,
@@ -32,6 +41,13 @@ from app.db.models import (
     VoiceAuditLogCreate,
     VoiceAuditLogRead,
 )
+from app.db.seed import (
+    DEMO_CARE_PLAN_ID,
+    DEMO_PATIENT_ID,
+    reset_demo_patient,
+    seed_demo_patient,
+    today_ist_at_utc,
+)
 
 __all__ = [
     "AlertEvent",
@@ -43,6 +59,8 @@ __all__ = [
     "CarePlanCreate",
     "CarePlanRead",
     "CarePlanSourceType",
+    "DEMO_CARE_PLAN_ID",
+    "DEMO_PATIENT_ID",
     "DeviceRule",
     "DeviceRuleCreate",
     "DeviceRuleRead",
@@ -53,6 +71,7 @@ __all__ = [
     "DoseSource",
     "DoseStatus",
     "FoodInstruction",
+    "LexiconMatch",
     "MedicationRule",
     "MedicationRuleCreate",
     "MedicationRuleRead",
@@ -67,5 +86,14 @@ __all__ = [
     "get_engine",
     "get_session",
     "init_db",
+    "match_device",
+    "match_medication",
+    "match_red_flag_symptoms",
+    "normalize_asr_text",
+    "reset_demo_patient",
     "reset_engine",
+    "resolve_device_mention",
+    "resolve_medication_mention",
+    "seed_demo_patient",
+    "today_ist_at_utc",
 ]

@@ -92,6 +92,7 @@ class DoseSlot(StrEnum):
     MORNING = "morning"
     AFTERNOON = "afternoon"
     NIGHT = "night"
+    SOS = "sos"
 
 
 class DoseStatus(StrEnum):
@@ -195,7 +196,7 @@ def _validate_dose_slots(slots: list[str]) -> list[str]:
     cleaned = _validate_string_list(
         slots,
         "dose_slots",
-        max_items=3,
+        max_items=4,
         max_item_length=20,
         allow_empty=False,
     )
@@ -737,7 +738,7 @@ class DoseLog(SQLModel, table=True):
     __tablename__ = "dose_logs"
     __table_args__ = (
         CheckConstraint(
-            "slot IN ('morning', 'afternoon', 'night')",
+            "slot IN ('morning', 'afternoon', 'night', 'sos')",
             name="ck_dose_logs_slot",
         ),
         CheckConstraint(

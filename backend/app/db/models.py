@@ -24,6 +24,8 @@ from sqlalchemy import (
 from sqlalchemy.orm import validates
 from sqlmodel import Field, Relationship, SQLModel
 
+from app.db.privacy import contains_raw_pii
+
 
 # ---------------------------------------------------------------------------
 # Portable Types & Helpers
@@ -127,8 +129,24 @@ class AlertType(StrEnum):
 
 _CONSECUTIVE_DIGITS_RE = re.compile(r"\d{6,}")
 _MASK_CHAR_RE = re.compile(r"[*xX]")
-_AADHAAR_RE = re.compile(r"(?<!\d)\d{4}[\s-]?\d{4}[\s-]?\d{4}(?!\d)")
-_INDIAN_PHONE_RE = re.compile(r"(?<!\d)(?:\+91[\s-]?)?[6-9]\d{9}(?!\d)")
+
+VITAL_NUMERIC_BOUNDS: dict[str, tuple[float, float]] = {
+    "spo2": (40.0, 100.0),
+    "bp_sys": (40.0, 280.0),
+    "bp_dia": (20.0, 200.0),
+    "blood_sugar": (20.0, 800.0),
+}
+_VITAL_METRIC_ALIASES: dict[str, str] = {
+    "spo2": "spo2",
+    "oxygen": "spo2",
+    "bp_sys": "bp_sys",
+    "systolic": "bp_sys",
+    "bp_dia": "bp_dia",
+    "diastolic": "bp_dia",
+    "blood_sugar": "blood_sugar",
+    "sugar": "blood_sugar",
+    "glucose": "blood_sugar",
+}
 
 
 def _require_non_blank(value: str, field_name: str, max_length: int) -> str:
@@ -211,18 +229,72 @@ def _validate_dose_slots(slots: list[str]) -> list[str]:
     return validated
 
 
+def validate_vital_value(metric: str, value: float) -> float:
+    """Validate vital numeric readings against clinical sanity bounds."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{metric} must be numeric")
+    canonical = _VITAL_METRIC_ALIASES.get(metric.strip().lower())
+    if canonical is None:
+        raise ValueError(f"Unsupported vital metric: {metric}")
+    low, high = VITAL_NUMERIC_BOUNDS[canonical]
+    numeric = float(value)
+    if not (low <= numeric <= high):
+        raise ValueError(f"{canonical} reading {numeric} is outside sanity bounds ({low}..{high})")
+    return numeric
+
+
 def _validate_dict(value: dict[str, Any], field_name: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError(f"{field_name} must be a dictionary")
     return dict(value)
 
 
+_STRICT_VITAL_KEYS: frozenset[str] = frozenset({"spo2", "bp_sys", "bp_dia", "blood_sugar"})
+
+
+def _check_nested_intent(node: Any) -> None:
+    if isinstance(node, str):
+        if contains_raw_pii(node):
+            raise ValueError("extracted_intent_json must not contain unredacted PII")
+        return
+    if isinstance(node, list):
+        for item in node:
+            _check_nested_intent(item)
+        return
+    if isinstance(node, dict):
+        for key, val in node.items():
+            if val is not None:
+                if key in _STRICT_VITAL_KEYS or (
+                    key in _VITAL_METRIC_ALIASES
+                    and isinstance(val, (int, float))
+                    and not isinstance(val, bool)
+                ):
+                    validate_vital_value(key, val)
+            _check_nested_intent(val)
+        vital_type = node.get("vital_type")
+        vital_value = node.get("vital_value")
+        if (
+            isinstance(vital_type, str)
+            and vital_type.strip().lower() in _VITAL_METRIC_ALIASES
+            and vital_value is not None
+        ):
+            validate_vital_value(vital_type, vital_value)
+
+
+def _validate_intent_json(value: dict[str, Any]) -> dict[str, Any]:
+    cleaned = _validate_dict(value, "extracted_intent_json")
+    _check_nested_intent(cleaned)
+    return cleaned
+
+
 def _validate_transcript(value: str) -> str:
     cleaned = _require_optional_bounded_text(value, "raw_transcript", 2000)
     if cleaned.lower().startswith("data:audio/"):
         raise ValueError("raw_transcript must not contain raw audio blobs")
-    if _AADHAAR_RE.search(cleaned) or _INDIAN_PHONE_RE.search(cleaned):
-        raise ValueError("raw_transcript must be scrubbed of Aadhaar or phone numbers before logging")
+    if contains_raw_pii(cleaned):
+        raise ValueError(
+            "raw_transcript must be scrubbed of Aadhaar or phone/email PII before logging"
+        )
     return cleaned
 
 
@@ -302,7 +374,7 @@ class MedicationRuleBase(_SchemaBase):
     visual_description: str = Field(min_length=1, max_length=300)
     dose_slots: list[str] = Field(min_length=1)
     food_instruction: FoodInstruction
-    min_interval_hours: float = Field(gt=0.0, le=168.0)
+    min_interval_hours: float = Field(ge=1.0, le=168.0)
     dosage_text: str = Field(min_length=1, max_length=120)
     purpose_simple: str = Field(min_length=1, max_length=160)
 
@@ -409,6 +481,20 @@ class VoiceAuditLogBase(_SchemaBase):
     @classmethod
     def _v_transcript(cls, v: str) -> str:
         return _validate_transcript(v)
+
+    @field_validator("extracted_intent_json")
+    @classmethod
+    def _v_intent(cls, v: dict[str, Any]) -> dict[str, Any]:
+        return _validate_intent_json(v)
+
+
+class VitalReading(_SchemaBase):
+    """Validated vital sign reading enforcing clinical sanity bounds."""
+
+    spo2: Optional[float] = Field(default=None, ge=40.0, le=100.0)
+    bp_sys: Optional[float] = Field(default=None, ge=40.0, le=280.0)
+    bp_dia: Optional[float] = Field(default=None, ge=20.0, le=200.0)
+    blood_sugar: Optional[float] = Field(default=None, ge=20.0, le=800.0)
 
 
 class VoiceAuditLogCreate(_CreateIdMixin, VoiceAuditLogBase):
@@ -589,7 +675,7 @@ class MedicationRule(SQLModel, table=True):
             name="ck_medication_rules_food_instruction",
         ),
         CheckConstraint(
-            "min_interval_hours > 0 AND min_interval_hours <= 168",
+            "min_interval_hours >= 1.0 AND min_interval_hours <= 168.0",
             name="ck_medication_rules_min_interval_hours",
         ),
     )
@@ -669,9 +755,9 @@ class MedicationRule(SQLModel, table=True):
         if (
             not isinstance(value, (int, float))
             or isinstance(value, bool)
-            or not (0.0 < float(value) <= 168.0)
+            or not (1.0 <= float(value) <= 168.0)
         ):
-            raise ValueError("min_interval_hours must be > 0 and <= 168")
+            raise ValueError("min_interval_hours must be between 1.0 and 168.0")
         return float(value)
 
 
@@ -940,8 +1026,8 @@ class VoiceAuditLog(SQLModel, table=True):
         return _require_non_blank(value, key, 64)
 
     @validates("extracted_intent_json")
-    def _validate_intent_json(self, key: str, value: dict[str, Any]) -> dict[str, Any]:
-        return _validate_dict(value, key)
+    def _validate_intent_json_col(self, _key: str, value: dict[str, Any]) -> dict[str, Any]:
+        return _validate_intent_json(value)
 
     @validates("latency_ms")
     def _validate_latency(self, _key: str, value: int) -> int:

@@ -1,6 +1,17 @@
 """Database layer exports for DischargeSaathi."""
 
-from app.db.engine import create_db_engine, get_engine, get_session, init_db, reset_engine
+from app.db.engine import (
+    build_engine_options,
+    check_db_health,
+    create_db_engine,
+    get_engine,
+    get_session,
+    init_db,
+    is_postgres_url,
+    is_sqlite_url,
+    normalize_database_url,
+    reset_engine,
+)
 from app.db.lexicon import (
     LexiconMatch,
     match_device,
@@ -11,6 +22,7 @@ from app.db.lexicon import (
     resolve_medication_mention,
 )
 from app.db.models import (
+    VITAL_NUMERIC_BOUNDS,
     AlertEvent,
     AlertEventCreate,
     AlertEventRead,
@@ -37,9 +49,17 @@ from app.db.models import (
     PatientCreate,
     PatientRead,
     PreferredLanguage,
+    VitalReading,
     VoiceAuditLog,
     VoiceAuditLogCreate,
     VoiceAuditLogRead,
+    validate_vital_value,
+)
+from app.db.privacy import (
+    contains_raw_pii,
+    mask_phone_number,
+    scrub_dict_pii,
+    scrub_pii,
 )
 from app.db.repository import (
     DashboardSnapshot,
@@ -96,9 +116,14 @@ __all__ = [
     "PatientRead",
     "PreferredLanguage",
     "RecordedDecision",
+    "VITAL_NUMERIC_BOUNDS",
+    "VitalReading",
     "VoiceAuditLog",
     "VoiceAuditLogCreate",
     "VoiceAuditLogRead",
+    "build_engine_options",
+    "check_db_health",
+    "contains_raw_pii",
     "create_db_engine",
     "current_ist_slot",
     "get_active_care_plan",
@@ -108,18 +133,25 @@ __all__ = [
     "get_session",
     "get_today_schedule_status",
     "init_db",
+    "is_postgres_url",
+    "is_sqlite_url",
     "ist_today_bounds",
     "list_alert_events",
+    "mask_phone_number",
     "match_device",
     "match_medication",
     "match_red_flag_symptoms",
     "normalize_asr_text",
+    "normalize_database_url",
     "record_dose_decision",
     "replace_active_care_plan",
     "reset_demo_patient",
     "reset_engine",
     "resolve_device_mention",
     "resolve_medication_mention",
+    "scrub_dict_pii",
+    "scrub_pii",
     "seed_demo_patient",
     "today_ist_at_utc",
+    "validate_vital_value",
 ]

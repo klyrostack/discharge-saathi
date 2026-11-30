@@ -3,6 +3,7 @@ import type {
   DashboardSnapshot,
   HealthResponse,
   LanguageMode,
+  PillCheckResponse,
   VoiceTurnResponse,
   WhatsAppSummary,
 } from "../types/care";
@@ -350,6 +351,34 @@ export function submitVoiceTurn({
   }
 
   return apiFetch<VoiceTurnResponse>("/api/voice-turn", {
+    method: "POST",
+    body: formData,
+    signal,
+  });
+}
+
+export interface SubmitPillCheckParams {
+  patientId: string;
+  file: File;
+  signal?: AbortSignal;
+}
+
+/** Uploads a pill-strip or device meter photo to `POST /api/check-pill`. */
+export function submitPillCheck({
+  patientId,
+  file,
+  signal,
+}: SubmitPillCheckParams): Promise<PillCheckResponse> {
+  validateUploadFile(file, {
+    allowedExtensions: [".jpg", ".jpeg", ".png", ".webp"],
+    allowedMimeTypes: ["image/jpeg", "image/png", "image/webp"],
+  });
+
+  const formData = new FormData();
+  formData.append("patient_id", patientId);
+  formData.append("file", file, file.name || "pill-photo.jpg");
+
+  return apiFetch<PillCheckResponse>("/api/check-pill", {
     method: "POST",
     body: formData,
     signal,
